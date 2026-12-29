@@ -43,6 +43,24 @@
         return normalizeKmlNamespaces(kml);
     }
 
+    // 对 OpenLayers 几何对象递归转换坐标。
+    // KML 中可能包含 GeometryCollection；它没有 getCoordinates/setCoordinates，
+    // 必须逐个转换其内部几何对象，否则会出现 geometry.getCoordinates is not a function。
+    function transformGeometry(geometry, transformCoordinates) {
+        if (!geometry || typeof transformCoordinates !== 'function') return;
+
+        if (geometry instanceof ol.geom.GeometryCollection || geometry.getType?.() === 'GeometryCollection') {
+            const geometries = geometry.getGeometries();
+            geometries.forEach(child => transformGeometry(child, transformCoordinates));
+            geometry.setGeometries(geometries);
+            return;
+        }
+
+        if (typeof geometry.getCoordinates === 'function' && typeof geometry.setCoordinates === 'function') {
+            geometry.setCoordinates(transformCoordinates(geometry.getCoordinates()));
+        }
+    }
+
     function load({ main, extra, mapUI, getLineOptions, featureSearchIndex, featureRecords, transformCoordinates, showFeature, locateFeature, redrawFeatures }) {
         const status = document.getElementById('status');
         const progressBar = document.getElementById('progress-bar');
@@ -98,8 +116,7 @@
                 const batch = features.slice(start, end);
                 for (const feature of batch) {
                     if (transformCoordinates) {
-                        const geometry = feature.getGeometry();
-                        if (geometry) geometry.setCoordinates(transformCoordinates(geometry.getCoordinates()));
+                        transformGeometry(feature.getGeometry(), transformCoordinates);
                     }
 
                     const name = feature.get('name') || feature.get('Name') || '未命名';
