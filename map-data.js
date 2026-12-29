@@ -10,15 +10,37 @@
         container.replaceChildren(status);
     }
 
+    // 兼容 Google Earth Pro 导出的 KML：部分版本会写入 ns1:link，
+    // 但漏掉 xmlns:ns1 声明，导致浏览器 XML 解析器报 unbound prefix。
+    // 在内存中补上 Atom 命名空间，不改动服务器上的原始 KMZ。
+    function normalizeKmlNamespaces(kml) {
+        const hasGoogleEarthLink = /<\/?ns1:link\b/.test(kml);
+        const hasNs1Declaration = /\bxmlns:ns1\s*=/.test(kml);
+        if (hasGoogleEarthLink && !hasNs1Declaration) {
+            let inserted = false;
+            kml = kml.replace(/<kml\b([^>]*)>/i, (tag, attrs) => {
+                inserted = true;
+                return `<kml${attrs} xmlns:ns1=\"http://www.w3.org/2005/Atom\">`;
+            });
+            if (!inserted) throw new Error('KML 根节点无效，无法修复 Google Earth 命名空间');
+        }
+        return kml;
+    }
+
     async function readKml(buffer) {
-        if (new Uint8Array(buffer)[0] !== 0x50) return new TextDecoder().decode(buffer);
-        const zip = await JSZip.loadAsync(buffer);
-        let kmlFile;
-        zip.forEach((path, file) => {
-            if (path.toLowerCase().endsWith('.kml')) kmlFile = file;
-        });
-        if (!kmlFile) throw new Error('KMZ 中没有 KML 文件');
-        return kmlFile.async('text');
+        let kml;
+        if (new Uint8Array(buffer)[0] !== 0x50) {
+            kml = new TextDecoder().decode(buffer);
+        } else {
+            const zip = await JSZip.loadAsync(buffer);
+            let kmlFile;
+            zip.forEach((path, file) => {
+                if (path.toLowerCase().endsWith('.kml')) kmlFile = file;
+            });
+            if (!kmlFile) throw new Error('KMZ 中没有 KML 文件');
+            kml = await kmlFile.async('text');
+        }
+        return normalizeKmlNamespaces(kml);
     }
 
     function load({ main, extra, mapUI, getLineOptions, featureSearchIndex, featureRecords, transformCoordinates, showFeature, locateFeature, redrawFeatures }) {
